@@ -27,11 +27,13 @@ def print_commands(url, key, max_tokens, context_length, prompt):
              "-c", f"model_context_window={context_length}"]
     vllm = ["env", f"OPENAI_API_KEY={key}", "vllm", "chat", "--url", url + "/v1",
             "--model-name", model]
+    llm = ["llm", "openai", "endpoint", url + "/v1", "-m", model, "--key", key, "--chat"]
     if prompt:
         claude.extend(["--append-system-prompt", prompt])
         codex.extend(["-c", "developer_instructions=" + json.dumps(prompt, ensure_ascii=False)])
         vllm.extend(["--system-prompt", prompt])
-    for label, command in (("Claude Code", claude), ("Codex", codex), ("vLLM chat", vllm)):
+        llm.extend(["--system", prompt])
+    for label, command in (("Claude Code", claude), ("Codex", codex), ("vLLM chat", vllm), ("LLM chat", llm)):
         print(f"\n{label}\n{shlex.join(command)}")
 
 

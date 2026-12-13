@@ -8,6 +8,9 @@ export MODAL_TOKEN_ID=id MODAL_TOKEN_SECRET=secret
 cat > "$tmp/python3" <<'STUB'
 #!/usr/bin/env bash
 set -eu
+if [[ $1 == */raw_chat.py ]]; then
+    [[ -z ${MODAL_TOKEN_ID+x} && -z ${MODAL_TOKEN_SECRET+x} && $SESSION_INFERENCE_KEY == session-key ]]
+fi
 if [[ $1 != */worker.py ]]; then exec /usr/bin/python3 "$@"; fi
 [[ $MODAL_TOKEN_ID == id && $MODAL_TOKEN_SECRET == secret ]]
 printf '%s\n' "$@" > "$record.worker"
@@ -31,6 +34,14 @@ STUB
 chmod +x "$tmp/python3" "$tmp/claude"
 ln -s claude "$tmp/codex"
 cd "$tmp"
+for mode in '' '--harness raw'; do
+    export mode
+    printf '/exit\n' | script -qec '"$launcher" --model org/model $mode' /dev/null > "$record.output"
+    grep -q 'Direct chat' "$record.output"
+    grep -q closed "$record"
+    if grep -Eq 'session-key|secret' "$record.output" || grep -q -- '--tool-call-parser' "$record.worker"; then exit 1; fi
+    : > "$record"
+done
 for harness in claude codex; do
     export harness
     script -qec '"$launcher" --harness "$harness" --model org/model --temperature 0.4 --presence-penalty 1 --system-prompt "two words"' /dev/null

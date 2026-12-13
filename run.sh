@@ -39,7 +39,8 @@ while (($#)); do
 done
 [[ $harness == raw || $harness == claude || $harness == codex ]] || die 'Select --harness raw, claude or codex'
 segment='[[:alnum:]_]+([.-][[:alnum:]_]+)*'
-[[ $model =~ ^($segment/)?$segment$ ]] || die 'Expected a Hugging Face model ID'
+model_pattern="^($segment/)?$segment$"
+[[ $model =~ $model_pattern ]] || die 'Expected a Hugging Face model ID'
 [[ $gpu =~ ^[[:alnum:]][[:alnum:]_-]*$ && $tool_call_parser =~ ^[[:alnum:]_]+$ ]] || die 'Invalid GPU or parser'
 [[ $context_length =~ ^[1-9][0-9]{0,8}$ && $max_tokens =~ ^[1-9][0-9]{0,8}$ ]] &&
     ((max_tokens < context_length)) || die 'Token counts must be positive and max-tokens smaller than context-length'
@@ -69,27 +70,39 @@ if [[ $model == munekazu/Huihui-Qwen3.8-27B-abliterated-FP8 ]]; then
     engine_args+=(--reasoning-parser qwen3)
 fi
 
-owner='' client=''
+owner='' client='' session_dir=''
 cleanup() {
     local status=$?
     trap - EXIT
     trap '' INT TERM HUP
     if [[ -n $client ]]; then kill -TERM "$client" 2>/dev/null || :; fi
+    # Keep EOF from sending a second shutdown signal while TERM cleanup runs.
     if [[ -n $owner ]]; then kill -TERM "$owner" 2>/dev/null || :; wait "$owner" || :; fi
+    exec 3>&- 4<&-
+    if [[ -n $session_dir ]]; then rm -rf -- "$session_dir"; fi
     exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
-coproc SESSION { exec python3 "$root/worker.py" "$gpu" "$penalties" "${engine_args[@]}"; }
-owner=$SESSION_PID
-control=${SESSION[0]}
+# Bash 3.2 has no coproc. Open the two FIFOs in matching order so the worker
+# owns only the lifetime reader and the launcher alone keeps its writer open.
+session_dir=$(mktemp -d "${TMPDIR:-/tmp}/model-on-tap.XXXXXX")
+mkfifo "$session_dir/lifetime" "$session_dir/readiness"
+python3 "$root/worker.py" "$gpu" "$penalties" "${engine_args[@]}" \
+    <"$session_dir/lifetime" >"$session_dir/readiness" &
+owner=$!
+exec 3>"$session_dir/lifetime" 4<"$session_dir/readiness"
+# Open descriptors keep the pipes alive after their private paths are removed.
+rm -rf -- "$session_dir" 3>&- 4<&-
+session_dir=''
 unset MODAL_TOKEN_ID MODAL_TOKEN_SECRET
-if ! IFS= read -r url <&"$control" || ! IFS= read -r key <&"$control"; then
+if ! IFS= read -r url <&4 || ! IFS= read -r key <&4; then
     echo 'Modal worker stopped before readiness.' >&2
     exit 1
 fi
+exec 4<&-
 [[ $url == https://* && -n $key ]] || die 'Invalid worker readiness response'
 
 executable=$harness
@@ -114,12 +127,12 @@ else
         -c 'model_providers.model_on_tap.wire_api="responses"'
         -c "model_context_window=$context_length")
     if [[ -n $system_prompt ]]; then
-        quoted=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1], ensure_ascii=False))' "$system_prompt")
+        quoted=$(exec 3>&-; python3 -c 'import json,sys; print(json.dumps(sys.argv[1], ensure_ascii=False))' "$system_prompt")
         args+=(-c "developer_instructions=$quoted")
     fi
 fi
-# Explicit stdin keeps the asynchronous child attached to the caller's terminal.
-"$executable" "${args[@]}" <&0 &
+# Keep the client on the terminal without inheriting the worker's lifetime writer.
+"$executable" "${args[@]}" <&0 3>&- &
 client=$!
 status=0
 wait "$client" || status=$?

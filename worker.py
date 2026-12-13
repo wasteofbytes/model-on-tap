@@ -1,67 +1,89 @@
-"""Private Modal worker. vLLM listens only inside the GPU container."""
+"""Own the attached Modal app while the launcher's control pipe stays open."""
 
+import json
 import os
+from pathlib import Path
+import secrets
+import signal
 import subprocess
+import sys
+import threading
 import time
+from urllib.request import Request, urlopen
 
 import modal
 
 
-class ChatWorker:
+class Engine:
     @modal.enter()
     def start(self):
         import httpx
-        from openai import OpenAI
 
-        self.model = os.environ["CHAT_MODEL"]
-        self.server = subprocess.Popen([
-            "vllm", "serve", self.model, "--host", "127.0.0.1", "--port", "8000",
-            "--max-model-len", os.environ["CHAT_CONTEXT_LENGTH"],
-            "--generation-config", "vllm",
-        ])
-        self.client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="local", max_retries=0)
-        with httpx.Client(base_url="http://127.0.0.1:8000") as probe:
+        self.server = subprocess.Popen([sys.executable, "/opt/model-on-tap/serve.py"])
+        headers = {"Authorization": f"Bearer {os.environ['VLLM_API_KEY']}"}
+        with httpx.Client(base_url="http://127.0.0.1:8000", headers=headers) as probe:
             while self.server.poll() is None:
                 try:
                     if probe.get("/health").is_success:
-                        return
+                        break
                 except httpx.TransportError:
                     pass
                 time.sleep(1)
-        raise RuntimeError(f"vLLM startup failed (exit {self.server.returncode}). See container logs.")
-
-    @modal.method()
-    def ready(self):
-        pass
-
-    @modal.method()
-    def reply(self, messages, sampling):
-        from openai import BadRequestError
-
-        try:
-            with self.client.chat.completions.create(
-                model=self.model, messages=messages, stream=True, **sampling
-            ) as response:
-                for chunk in response:
-                    if chunk.choices and chunk.choices[0].delta.content:
-                        yield "text", chunk.choices[0].delta.content
-        except BadRequestError as error:
-            message = str(error).lower()
-            if "context length" in message or "context_length_exceeded" in message or "maximum context" in message:
-                yield "context_error", "Context limit exceeded. Shorten this turn or restart with a larger --context-length."
             else:
-                raise
+                raise RuntimeError(f"vLLM exited during startup ({self.server.returncode})")
+        self.forward = modal.forward(8000)
+        self.url = self.forward.__enter__().url
+
+    @modal.method()
+    def endpoint(self):
+        return self.url
+
+    @modal.exit()
+    def close(self):
+        if hasattr(self, "forward"):
+            self.forward.__exit__(None, None, None)
+        if hasattr(self, "server"):
+            self.server.terminate()
 
 
-def create_app(args):
+def shutdown_on_eof():
+    # Bash alone owns the pipe's write end, including while the GPU is starting.
+    while os.read(0, 1):
+        pass
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def stop(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+def main():
+    signal.signal(signal.SIGTERM, stop)
+    threading.Thread(target=shutdown_on_eof, daemon=True).start()
+    gpu, penalties, *args = sys.argv[1:]
+    key = secrets.token_hex(32)
+    image = modal.Image.from_registry("vllm/vllm-openai:v0.24.0").entrypoint([])
+    image = image.add_local_file(Path(__file__).with_name("serve.py"), "/opt/model-on-tap/serve.py")
     app = modal.App("model-on-tap")
-    image = (
-        modal.Image.from_registry("vllm/vllm-openai:v0.24.0")
-        .entrypoint([])
-        .env({"CHAT_MODEL": args.model, "CHAT_CONTEXT_LENGTH": str(args.context_length)})
-    )
-    worker = app.cls(
-        image=image, gpu=args.gpu, min_containers=1, max_containers=1,
-        startup_timeout=1800, timeout=1800,
-    )(ChatWorker)
-    return app, worker
+    engine = app.cls(
+        image=image, gpu=gpu, min_containers=1, max_containers=1,
+        startup_timeout=1800, env={"ENGINE_ARGS": json.dumps(args), "PENALTY_DEFAULTS": penalties},
+        secrets=[modal.Secret.from_dict({"VLLM_API_KEY": key})],
+    )(Engine)
+    # Reserve the original stdout exclusively for the two-line readiness protocol.
+    with os.fdopen(os.dup(1), "w") as control:
+        os.dup2(2, 1)
+        with modal.enable_output(), app.run():
+            print(f"Starting Modal app {app.app_id}", file=sys.stderr, flush=True)
+            url = engine().endpoint.remote()
+            request = Request(f"{url}/v1/models", headers={"Authorization": f"Bearer {key}"})
+            with urlopen(request, timeout=30) as response:
+                if not any(model["id"] == "session-model" for model in json.load(response)["data"]):
+                    raise RuntimeError("The session model is missing from the inference endpoint")
+            print(url, key, sep="\n", file=control, flush=True)
+            while True:
+                signal.pause()
+
+
+if __name__ == "__main__":
+    main()

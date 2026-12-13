@@ -4,7 +4,7 @@ Chat directly with a model on a temporary Modal GPU, or use Claude Code or Codex
 
 ## Setup
 
-Install Bash 4+ and Python 3.10+. For an agent session, also install the selected CLI (`claude` or `codex`). In the project directory:
+Use Bash 3.2+ (including the Bash supplied with macOS) and Python 3.10+. For an agent session, also install the selected CLI (`claude` or `codex`). In the project directory:
 
 ```bash
 python3 -m venv .venv
@@ -12,12 +12,17 @@ source .venv/bin/activate
 python3 -m pip install -r requirements.txt
 ```
 
-Create a Modal API token for a workspace that can run GPUs and inject its ID and secret as `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` on the machine running the launcher. For a local terminal, you can enter them without putting the secret in shell history:
+Create a Modal API token for a workspace that can run GPUs and inject its ID and secret as `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` on the machine running the launcher. Paste this block into Bash or zsh, then enter each value at its prompt. The secret stays hidden while you type or paste it; press Enter when finished. The values are exported in the current terminal without putting the secret in shell history:
 
 ```bash
-read -rp 'Modal token ID: ' MODAL_TOKEN_ID
-read -rsp 'Modal token secret: ' MODAL_TOKEN_SECRET; echo
-export MODAL_TOKEN_ID MODAL_TOKEN_SECRET
+{
+    printf 'Modal token ID: '
+    IFS= read -r MODAL_TOKEN_ID
+    printf 'Modal token secret: '
+    IFS= read -rs MODAL_TOKEN_SECRET
+    printf '\n'
+    export MODAL_TOKEN_ID MODAL_TOKEN_SECRET
+}
 ```
 
 The launcher uses these credentials to create an attached Modal app. It gives the local client a separate, temporary inference key. [Modal authentication](https://modal.com/docs/sdk/py/latest/config)
@@ -47,4 +52,4 @@ Exit the harness normally to end the session. GPU billing includes startup and i
 
 ## Verification
 
-Run `python3 -m unittest discover -s tests` for direct-chat protocol tests. Run `bash tests/launcher.sh` on Linux with util-linux `script` for terminal-based launcher tests. For a live check, launch each harness, ask it to read the current repository's README using a file tool, exit, and verify that the app stops in Modal. Repeat with an interrupted run.
+Run `python3 -m unittest discover -s tests` for direct-chat protocol, token-entry, and launcher-lifecycle tests. These run locally with a mock worker. The prompt tests use Bash and, when available, zsh; set `TEST_BASH` to test a specific Bash executable. Run `bash tests/launcher.sh` on Linux with util-linux `script` for terminal-based launcher tests; this also honors `TEST_BASH`. For a live check, launch each harness, ask it to read the current repository's README using a file tool, exit, and verify that the app stops in Modal. Repeat with an interrupted run.

@@ -4,7 +4,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 export PATH="$tmp:$PATH" record="$tmp/record" launcher="$root/run.sh"
+trap 'printf "Launcher test failed at line %s\n" "$LINENO" >&2; if [[ -f $record.output ]]; then cat "$record.output" >&2; fi' ERR
 export MODAL_TOKEN_ID=id MODAL_TOKEN_SECRET=secret
+if [[ -n ${TEST_BASH:-} ]]; then ln -s "$TEST_BASH" "$tmp/bash"; fi
 cat > "$tmp/python3" <<'STUB'
 #!/usr/bin/env bash
 set -eu
@@ -15,9 +17,10 @@ if [[ $1 != */worker.py ]]; then exec /usr/bin/python3 "$@"; fi
 [[ $MODAL_TOKEN_ID == id && $MODAL_TOKEN_SECRET == secret ]]
 printf '%s\n' "$@" > "$record.worker"
 [[ ${scenario:-} != startup ]] || exit 3
-trap 'echo closed >> "$record"; exit 0' TERM
+trap 'echo closed >> "$record"' EXIT
+trap 'exit 0' TERM
 printf '%s\n' https://example.test session-key
-while read -rt 0.1 unused || [[ $? -gt 128 ]]; do :; done
+while IFS= read -r unused; do :; done
 STUB
 cat > "$tmp/claude" <<'STUB'
 #!/usr/bin/env bash

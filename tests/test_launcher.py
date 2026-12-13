@@ -77,7 +77,7 @@ class LauncherLifecycleTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         for name in ("run.sh", "client_commands.py", "requirements.txt"):
             shutil.copy(root / name, self.directory)
-        executables = {"python3": WORKER, "claude": CLIENT, "codex": CLIENT, "vllm": CLIENT}
+        executables = {"python3": WORKER, "claude": CLIENT, "codex": CLIENT, "vllm": CLIENT, "llm": CLIENT}
         for name, source in executables.items():
             executable = self.directory / name
             executable.write_text("#!" + sys.executable + "\n" + source)
@@ -169,6 +169,8 @@ class LauncherLifecycleTests(unittest.TestCase):
         self.ready()
         line = next(s for s in self.output.decode().splitlines() if " vllm chat " in s)
         self.assertNotIn("--system-prompt", shlex.split(line))
+        llm_line = next(s for s in self.output.decode().splitlines() if s.startswith("llm "))
+        self.assertNotIn("--system", shlex.split(llm_line))
         self.process.terminate()
         self.assert_exit(143)
 
@@ -186,8 +188,8 @@ class LauncherLifecycleTests(unittest.TestCase):
 
     def test_portable_commands_and_reconnect(self):
         self.ready()
-        commands = [s for s in self.output.decode().splitlines() if s.startswith("env ")]
-        self.assertEqual(len(commands), 3)
+        commands = [s for s in self.output.decode().splitlines() if s.startswith(("env ", "llm "))]
+        self.assertEqual(len(commands), 4)
         for credential in (b"flag-id", b"test-secret", b"test-id"):
             self.assertNotIn(credential, self.output)
         for shell in filter(None, (self.shell, shutil.which("zsh"))):
@@ -209,6 +211,10 @@ class LauncherLifecycleTests(unittest.TestCase):
                 self.assertEqual(args, ["chat", "--url", "https://example.test/v1",
                                  "--model-name", "session-model", "--system-prompt", self.prompt])
                 self.assertEqual(settings["OPENAI_API_KEY"], "session-key")
+            args, _ = run(commands[3])
+            self.assertEqual(args, ["openai", "endpoint", "https://example.test/v1", "-m",
+                                    "session-model", "--key", "session-key", "--chat",
+                                    "--system", self.prompt])
         self.assertIsNone(self.process.poll())
         self.process.send_signal(signal.SIGINT)
         self.assert_exit(130)

@@ -5,7 +5,7 @@ usage() {
     cat <<'HELP'
 Usage: ./run.sh --model OWNER/MODEL [--modal-token-id ID] [--modal-token-secret SECRET] [options]
 
-Host a model on Modal and print commands for Claude Code, Codex and vLLM chat.
+Host a model on Modal and print commands for Claude Code, Codex, vLLM chat, and LLM chat.
 Keep this terminal open while using the model. Press Ctrl-C to stop hosting.
 
   --modal-token-id ID      Modal token ID (default: MODAL_TOKEN_ID)
@@ -18,7 +18,7 @@ Keep this terminal open while using the model. Press Ctrl-C to stop hosting.
   --top-p NUMBER           Nucleus sampling (1.0, range >0 to 1)
   --frequency-penalty N    Frequency penalty (0, range -2 to 2)
   --presence-penalty N     Presence penalty (0, range -2 to 2)
-  --system-prompt TEXT     System prompt for vLLM or additional agent instructions
+  --system-prompt TEXT     System prompt for vLLM/LLM chat or additional agent instructions
   --tool-call-parser NAME  vLLM tool parser (qwen3_coder)
   -h, --help               Show usage
 HELP
@@ -33,7 +33,7 @@ frequency_penalty=0 presence_penalty=0 tool_call_parser=qwen3_coder
 while (($#)); do
     case $1 in
         -h|--help) usage; exit 0 ;;
-        --harness|--harness=*) die 'Remove --harness: each session now prints all three client commands.' ;;
+        --harness|--harness=*) die 'Remove --harness: each session now prints all four client commands.' ;;
         --model|--modal-token-id|--modal-token-secret|--system-prompt|--gpu|--context-length|--max-tokens|--temperature|--top-p|--frequency-penalty|--presence-penalty|--tool-call-parser)
             (($# >= 2)) && [[ -n $2 ]] || die "Missing value for $1"
             flag=${1#--}

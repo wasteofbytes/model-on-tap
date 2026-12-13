@@ -59,7 +59,7 @@ overrides=$(printf '{"temperature":%s,"top_p":%s,"max_new_tokens":%s}' \
     "$temperature" "$top_p" "$max_tokens")
 penalties=$(printf '{"frequency_penalty":%s,"presence_penalty":%s}' "$frequency_penalty" "$presence_penalty")
 engine_args=("$model" --served-model-name session-model --host 0.0.0.0 --port 8000
-    --max-model-len "$context_length" --generation-config vllm --override-generation-config "$overrides"
+    --max-num-seqs 8 --max-model-len "$context_length" --generation-config vllm --override-generation-config "$overrides"
     --enable-auto-tool-choice --tool-call-parser "$tool_call_parser")
 if [[ $model == munekazu/Huihui-Qwen3.8-27B-abliterated-FP8 ]]; then
     engine_args+=(--reasoning-parser qwen3)

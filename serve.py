@@ -12,7 +12,7 @@ async def session_routes(request, call_next):
 
     # vLLM's built-in key protects /v1. Limit the entire tunnel to inference.
     if request.url.path not in {
-        "/health", "/v1/models", "/v1/responses", "/v1/messages", "/v1/messages/count_tokens",
+        "/health", "/v1/models", "/v1/chat/completions", "/v1/responses", "/v1/messages", "/v1/messages/count_tokens",
     }:
         return Response(status_code=404)
     expected = ("Bearer " + os.environ["VLLM_API_KEY"]).encode()

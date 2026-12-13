@@ -57,6 +57,8 @@ def stop(signum, frame):
 
 
 def main():
+    # The launcher handles terminal hangup and requests orderly app teardown.
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, stop)
     threading.Thread(target=shutdown_on_eof, daemon=True).start()
     gpu, penalties, *args = sys.argv[1:]

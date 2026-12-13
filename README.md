@@ -1,18 +1,12 @@
 # Model on Tap
 
-Chat directly with a model on a temporary Modal GPU, or use Claude Code or Codex for coding tools. Provisioning runs headlessly.
+Host a Hugging Face chat model on a temporary Modal GPU. One terminal owns the deployment. From another terminal, use Claude Code, Codex, or vLLM chat with the same model.
 
-## Setup
+## Start hosting
 
-Use Bash 3.2+ (including the Bash supplied with macOS) and Python 3.10+. For an agent session, also install the selected CLI (`claude` or `codex`). In the project directory:
+On the hosting computer, install Bash 3.2+ and Python 3.10+ with venv and pip. Use a Modal workspace with GPU access. The launcher creates a project-local `.venv` and installs the pinned Modal SDK on first use.
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python3 -m pip install -r requirements.txt
-```
-
-Create a Modal API token for a workspace that can run GPUs and inject its ID and secret as `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` on the machine running the launcher. Paste this block into Bash or zsh, then enter each value at its prompt. The secret stays hidden while you type or paste it; press Enter when finished. The values are exported in the current terminal without putting the secret in shell history:
+Paste this block into Bash or zsh, then enter each value at its prompt. The secret stays hidden while you type or paste it; press Enter when finished. The values are exported in the current terminal without putting the secret in shell history:
 
 ```bash
 {
@@ -25,31 +19,35 @@ Create a Modal API token for a workspace that can run GPUs and inject its ID and
 }
 ```
 
-The launcher uses these credentials to create an attached Modal app. It gives the local client a separate, temporary inference key. [Modal authentication](https://modal.com/docs/sdk/py/latest/config)
-
-## Run
-
-Start direct chat in a terminal:
+Start the launcher in the project directory:
 
 ```bash
-./run.sh --model munekazu/Huihui-Qwen3.8-27B-abliterated-FP8
+./run.sh --model munekazu/Huihui-Qwen3.8-27B-abliterated-FP8 \
+  --modal-token-id "$MODAL_TOKEN_ID" --modal-token-secret "$MODAL_TOKEN_SECRET"
 ```
 
-Omitting `--harness` selects `raw`. Enter one message per line. The client sends the text as a user message and streams the model's reply. Completed turns stay in memory until you exit. Use `--system-prompt` to supply a system message. Type `/exit`, press Ctrl-D, or press Ctrl-C to close the session and release the GPU.
+You can omit either token flag to use its corresponding environment variable. Explicit flags take precedence. Environment variables alone keep the Modal credentials out of the launcher's argument list.
 
-For coding tools, select a harness:
+## Connect from another terminal
 
-```bash
-./run.sh --harness claude --model munekazu/Huihui-Qwen3.8-27B-abliterated-FP8
-./run.sh --harness codex --model munekazu/Huihui-Qwen3.8-27B-abliterated-FP8
-```
+Once the authenticated endpoint reports the model ready, the launcher prints three commands. Install your chosen CLI on the client computer, then paste its entire command into Bash or zsh. For a coding session, paste it from the repository you want to work in. The commands work from another computer with HTTPS access to the endpoint. Each contains a session inference key that grants access to the running model and may be saved by shell history.
 
-Run either command in a terminal. To work on another repository, switch to its directory and invoke this project's launcher by absolute path. It starts the harness after verifying the model over the authenticated HTTPS inference route. Claude Code uses Anthropic Messages and Codex uses the Responses API. Each uses the served alias `session-model` for the Hugging Face model you selected.
+| Client executable | Interaction |
+| --- | --- |
+| `claude` (Claude Code) | Coding agent using the Messages API |
+| `codex` (Codex CLI) | Coding agent using the Responses API |
+| `vllm chat` (vLLM CLI) | Streaming conversation using Chat Completions. Type at each `>` prompt. |
 
-Use `./run.sh --help` for defaults and limits. Select a publicly downloadable chat model that fits the GPU. Agent sessions also require model support for the harness's tool protocol. With Claude Code or Codex, the example uses the `qwen3_coder` tool parser and the Qwen reasoning parser. For other model families, select their vLLM parser with `--tool-call-parser`. Sampling flags supply server defaults. Explicit sampling values sent by a harness take precedence. The output cap also applies at the server. Larger tool definitions and long sessions may require a larger `--context-length`.
+All three commands target the served alias `session-model`. vLLM chat starts with an empty conversation and adds a system message only when you supply `--system-prompt`. That flag supplies additional instructions to the coding clients.
 
-Exit the harness normally to end the session. GPU billing includes startup and idle time while the harness is open. The app closes its inference tunnel and releases its worker and container-local weights. On a lost connection, Modal cleans up after disconnect detection. Check the printed app ID in the Modal dashboard. Each new session downloads the weights again.
+Select a publicly downloadable chat model that fits your GPU. For agent tools, use a model with tool-calling support and a compatible vLLM parser. The example uses the default `qwen3_coder` tool parser and the Qwen reasoning parser. Set `--tool-call-parser` for other model families. Run `./run.sh --help` for GPU, context length, output length, and sampling options. Explicit client sampling values override server defaults.
+
+## Stop hosting
+
+You can exit or restart any client while the hosting terminal remains open. Press Ctrl-C in the hosting terminal or close that terminal to release the GPU. Billing includes startup and idle time. After a host or network failure, Modal cleans up after disconnect detection. Use the printed app ID to check shutdown in the Modal dashboard. Each new session downloads the weights again.
 
 ## Verification
 
-Run `python3 -m unittest discover -s tests` for direct-chat protocol, token-entry, and launcher-lifecycle tests. These run locally with a mock worker. The prompt tests use Bash and, when available, zsh; set `TEST_BASH` to test a specific Bash executable. Run `bash tests/launcher.sh` on Linux with util-linux `script` for terminal-based launcher tests; this also honors `TEST_BASH`. For a live check, launch each harness, ask it to read the current repository's README using a file tool, exit, and verify that the app stops in Modal. Repeat with an interrupted run.
+Run `python3 -m unittest discover -s tests` and `bash tests/launcher.sh` for local checks. The lifecycle tests use a mock worker and execute the generated commands with stub clients.
+
+For a live acceptance check, start the example deployment and use the printed vLLM command to send two messages in one conversation. Exit chat, then run each coding client and ask it to read the current repository’s README using a file tool. Close the hosting terminal and confirm the app stops in Modal.

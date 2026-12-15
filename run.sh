@@ -3,10 +3,10 @@ set -euo pipefail
 
 usage() {
     cat <<'HELP'
-Usage: ./run.sh --harness claude|codex --model OWNER/MODEL [options]
+Usage: ./run.sh --model OWNER/MODEL [--harness raw|claude|codex] [options]
 
 Provision a Modal GPU with MODAL_TOKEN_ID and MODAL_TOKEN_SECRET, then
-open the selected interactive CLI in the current directory.
+open direct terminal chat by default. Type /exit to close raw chat.
 
   --gpu TYPE               Single Modal GPU (H100)
   --context-length N       Context window (16384)
@@ -15,7 +15,7 @@ open the selected interactive CLI in the current directory.
   --top-p NUMBER           Nucleus sampling (1.0, range >0 to 1)
   --frequency-penalty N    Frequency penalty (0, range -2 to 2)
   --presence-penalty N     Presence penalty (0, range -2 to 2)
-  --system-prompt TEXT     Additional harness instructions
+  --system-prompt TEXT     System message for raw chat or additional harness instructions
   --tool-call-parser NAME  vLLM tool parser (qwen3_coder)
   -h, --help               Show usage
 HELP
@@ -23,7 +23,7 @@ HELP
 
 die() { echo "run.sh: $*" >&2; exit 2; }
 
-model='' harness='' system_prompt=''
+model='' harness=raw system_prompt=''
 gpu=H100 context_length=16384 max_tokens=4096 temperature=1.0 top_p=1.0
 frequency_penalty=0 presence_penalty=0 tool_call_parser=qwen3_coder
 while (($#)); do
@@ -37,7 +37,7 @@ while (($#)); do
         *) die "Unknown option: $1" ;;
     esac
 done
-[[ $harness == claude || $harness == codex ]] || die 'Select --harness claude or codex'
+[[ $harness == raw || $harness == claude || $harness == codex ]] || die 'Select --harness raw, claude or codex'
 segment='[[:alnum:]_]+([.-][[:alnum:]_]+)*'
 [[ $model =~ ^($segment/)?$segment$ ]] || die 'Expected a Hugging Face model ID'
 [[ $gpu =~ ^[[:alnum:]][[:alnum:]_-]*$ && $tool_call_parser =~ ^[[:alnum:]_]+$ ]] || die 'Invalid GPU or parser'
@@ -52,15 +52,19 @@ LC_ALL=C awk -v t="$temperature" -v p="$top_p" -v f="$frequency_penalty" -v a="$
     'BEGIN {exit !(t>=0 && t<=2 && p>0 && p<=1 && f>=-2 && f<=2 && a>=-2 && a<=2)}' ||
     die 'Sampling values outside allowed range (see --help)'
 [[ -n ${MODAL_TOKEN_ID:-} && -n ${MODAL_TOKEN_SECRET:-} ]] || die 'Set MODAL_TOKEN_ID and MODAL_TOKEN_SECRET'
-[[ -t 0 && -t 1 ]] || die 'The interactive harness needs a terminal'
-command -v "$harness" >/dev/null || die "Install the $harness CLI first"
+[[ -t 0 && -t 1 ]] || die 'An interactive session needs a terminal'
+if [[ $harness != raw ]]; then
+    command -v "$harness" >/dev/null || die "Install the $harness CLI first"
+fi
 root=$(cd -- "$(dirname -- "$0")" && pwd)
 overrides=$(printf '{"temperature":%s,"top_p":%s,"max_new_tokens":%s}' \
     "$temperature" "$top_p" "$max_tokens")
 penalties=$(printf '{"frequency_penalty":%s,"presence_penalty":%s}' "$frequency_penalty" "$presence_penalty")
 engine_args=("$model" --served-model-name session-model --host 0.0.0.0 --port 8000
-    --max-num-seqs 8 --max-model-len "$context_length" --generation-config vllm --override-generation-config "$overrides"
-    --enable-auto-tool-choice --tool-call-parser "$tool_call_parser")
+    --max-num-seqs 8 --max-model-len "$context_length" --generation-config vllm --override-generation-config "$overrides")
+if [[ $harness != raw ]]; then
+    engine_args+=(--enable-auto-tool-choice --tool-call-parser "$tool_call_parser")
+fi
 if [[ $model == munekazu/Huihui-Qwen3.8-27B-abliterated-FP8 ]]; then
     engine_args+=(--reasoning-parser qwen3)
 fi
@@ -88,7 +92,12 @@ if ! IFS= read -r url <&"$control" || ! IFS= read -r key <&"$control"; then
 fi
 [[ $url == https://* && -n $key ]] || die 'Invalid worker readiness response'
 
-if [[ $harness == claude ]]; then
+executable=$harness
+if [[ $harness == raw ]]; then
+    executable=python3
+    export SESSION_INFERENCE_KEY="$key"
+    args=("$root/raw_chat.py" "$url" "$max_tokens" "$system_prompt")
+elif [[ $harness == claude ]]; then
     export ANTHROPIC_BASE_URL="$url" ANTHROPIC_AUTH_TOKEN="$key" ANTHROPIC_MODEL=session-model
     unset ANTHROPIC_API_KEY CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY
     export ANTHROPIC_DEFAULT_OPUS_MODEL=session-model ANTHROPIC_DEFAULT_SONNET_MODEL=session-model
@@ -110,7 +119,7 @@ else
     fi
 fi
 # Explicit stdin keeps the asynchronous child attached to the caller's terminal.
-"$harness" "${args[@]}" <&0 &
+"$executable" "${args[@]}" <&0 &
 client=$!
 status=0
 wait "$client" || status=$?
